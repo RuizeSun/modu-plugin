@@ -264,6 +264,52 @@
           "Modu 1.3.15 production package reader accepts the archive, version and reader action declarations"
         ]
       }
+    },
+    {
+      "id": "com.modu.reading-quiz",
+      "version": "1.0.0",
+      "name": {
+        "zh-CN": "随读测验",
+        "en": "Reading quiz"
+      },
+      "description": {
+        "zh-CN": "按本书阅读进度提醒，确认后用已配置的 AI 出题。可重做、换题和复习本地错题。",
+        "en": "Opt in to reminders, request a quiz with your AI provider and review mistakes locally."
+      },
+      "minAppVersion": "1.3.16",
+      "hostApi": 1,
+      "capabilities": [
+        "script:run",
+        "ui:reader-action",
+        "ui:selection-action",
+        "storage:plugin",
+        "book:content",
+        "ai:invoke",
+        "ui:dialog",
+        "share:text"
+      ],
+      "status": "reviewed",
+      "sourcePath": "packages/reading-quiz",
+      "package": {
+        "path": "dist/com.modu.reading-quiz-1.0.0.moduplugin",
+        "sha256": "dc4e36ac1acf92ee8f2016f6759dc7fa38c11f2b7932a9483ee7fea3559e65d4"
+      },
+      "files": {
+        "LICENSE": "776fdcb645b929da3ec5184f16f9ef1d50ac2094394a1958cb7fd4d1d9a609a1",
+        "README.md": "bc1819b22ca851f9da70ec91e406720fd32c3dd1257845d2da99af6e8c461181",
+        "main.js": "05526de78f60649622ce19315798299ca116e8faaba47824eee4e55741bfdd31",
+        "manifest.json": "95868383ec2566a64ae71d48ce9b7222af84907fefe177301da34ce2faadcaa8"
+      },
+      "review": {
+        "kind": "agent-technical",
+        "reviewer": "Codex",
+        "reviewedAt": "2026-12-16T04:19:07.201821Z",
+        "checks": [
+          "Checked 1.3.16 reminder opt-in, AI confirmation, chapter and selection scope, and export permissions",
+          "29 runtime tests and 56 plugin script tests passed, including rejected grants and quiz retries",
+          "Matched the script and manifest to the tested 1.3.16 source and reviewed the package file inventory"
+        ]
+      }
     }
   ]
 }

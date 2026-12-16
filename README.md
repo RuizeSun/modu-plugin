@@ -18,6 +18,7 @@
 | 插件 | 用途 | 权限 | 默读版本 |
 | --- | --- | --- | --- |
 | 私密书籍 | 管理私密书籍，设置显示、导入和隐藏规则 | 脚本执行、私密管理与策略、书籍菜单、本机设置 | 1.3.10+ |
+| 随读测验 | 按书设置 EPUB 测验提醒、选段出题和复习错题 | 脚本执行、阅读与划词动作、正文、AI、对话框、插件存储、分享 | 1.3.16+ |
 | 视角提示 | 在横排 EPUB 页眉显示当前段落的叙述视角 | 阅读动作、章节内容、阅读位置和标注 | 1.3.15+ |
 | 文字整理 | 整理所选文字的空格和换行 | 脚本执行、划词动作 | 1.3.10+ |
 | 查词预处理 | 原词未命中时尝试英语词形、法语前缀和正则规则 | 脚本执行、查词变体 | 1.3.10+ |
@@ -39,6 +40,7 @@
 
 ## 下载
 
+- [随读测验 1.0.0](https://raw.githubusercontent.com/sobranie2406/modu-plugin/main/dist/com.modu.reading-quiz-1.0.0.moduplugin) · [使用与数据说明](packages/reading-quiz/README.md)
 - [视角提示 1.0.0](https://raw.githubusercontent.com/sobranie2406/modu-plugin/main/dist/com.modu.perspective-marks-1.0.0.moduplugin)
 - [私密书籍 1.2.0](https://raw.githubusercontent.com/sobranie2406/modu-plugin/main/dist/com.modu.private-books-1.2.0.moduplugin)
 - [文字整理 1.0.1](https://raw.githubusercontent.com/sobranie2406/modu-plugin/main/dist/com.modu.text-tools-1.0.1.moduplugin)
