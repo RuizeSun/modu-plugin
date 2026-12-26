@@ -10,6 +10,8 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+MAX_FILE_BYTES = 16 * 1024 * 1024
+MAX_EXTRACTED_BYTES = 64 * 1024 * 1024
 PRIVATE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".crt", ".cer", ".der", ".jks", ".keystore", ".mobileprovision"}
 LOCAL_NAMES = {"key.properties", "local.properties", "credentials.json", "secrets.json", "config.local.json", "settings.local.json", "plugin-config.json", "plugin_config.json"}
 
@@ -56,11 +58,22 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
                     or path.name.lower() in LOCAL_NAMES):
                 raise ValueError("Private or local files cannot be packaged")
             files.append((relative.as_posix(), path.read_bytes()))
+    for name, data in files:
+        if len(data) > MAX_FILE_BYTES:
+            raise ValueError("Package file exceeds the per-file limit")
+    if sum(len(data) for _, data in files) > MAX_EXTRACTED_BYTES:
+        raise ValueError("Extracted package exceeds the size limit")
     file_map = dict(files)
     book_action_ids = set()
+    contribution_ids = set()
     article_actions = 0
     import_actions = 0
     for action in manifest["contributes"]:
+        action_id = action.get("id")
+        if (not isinstance(action_id, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,62}", action_id)
+                or action_id in contribution_ids):
+            raise ValueError("Invalid or duplicate contribution id")
+        contribution_ids.add(action_id)
         if action["kind"] == "scriptAction":
             article = action.get("surface") == "article"
             if article:
@@ -119,6 +132,43 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
                 raise ValueError("Invalid book action label")
             if not {"ui:book-action", "library:private"}.issubset(capabilities):
                 raise ValueError("Book action requires explicit menu and private-library capabilities")
+        elif action["kind"] == "ai:tokenizer":
+            if "ai:tokenizer" not in capabilities:
+                raise ValueError("Tokenizer contribution requires ai:tokenizer capability")
+            if type(action.get("schema")) is not int or action["schema"] != 1:
+                raise ValueError("Unsupported tokenizer contribution schema")
+            tokenizers = action.get("tokenizers")
+            if not isinstance(tokenizers, list) or not (1 <= len(tokenizers) <= 16):
+                raise ValueError("Tokenizer contribution needs 1..16 definitions")
+            for index, entry in enumerate(tokenizers):
+                if not isinstance(entry, dict):
+                    raise ValueError("Invalid tokenizer definition")
+                models = entry.get("models")
+                if (not isinstance(models, list) or not (1 <= len(models) <= 32)
+
+                        or any(not isinstance(model, str) or not model.strip() or len(model) > 128 for model in models)):
+                    raise ValueError("Invalid tokenizer model patterns")
+                vocab = entry.get("vocab")
+                if not isinstance(vocab, str) or not vocab.strip() or len(vocab) > 256:
+                    raise ValueError("Invalid tokenizer vocab path")
+                normalized = vocab.strip().replace("\\", "/")
+                if (normalized.startswith("/") or normalized in (".", "..")
+
+                        or normalized.startswith("../") or "/../" in normalized
+
+                        or re.match(r"^[A-Za-z]:", normalized)):
+                    raise ValueError("Tokenizer vocab must stay inside the package")
+                if normalized not in file_map:
+                    raise ValueError("Missing tokenizer vocabulary")
+                encoding = entry.get("encoding", "tiktoken")
+                if not isinstance(encoding, str) or len(encoding) > 32:
+                    raise ValueError("Invalid tokenizer encoding")
+                provider = entry.get("provider")
+                if provider is not None and (not isinstance(provider, str) or len(provider) > 80):
+                    raise ValueError("Invalid tokenizer provider")
+                name = entry.get("name")
+                if name is not None and (not isinstance(name, str) or len(name) > 80):
+                    raise ValueError("Invalid tokenizer name")
     if "LICENSE" not in file_map:
         # Preserve a package's original license bytes when it supplies one.
         files.append(("LICENSE", (ROOT / "LICENSE").read_bytes()))
