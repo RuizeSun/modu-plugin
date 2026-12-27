@@ -10,14 +10,23 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Match PluginLimits in the reader. Only declared vocabularies get 16 MiB.
+MAX_MANIFEST_BYTES = 64 * 1024
+STANDARD_FILE_BYTES = 1024 * 1024
+STANDARD_EXTRACTED_BYTES = 20 * 1024 * 1024
+STANDARD_PACKAGE_BYTES = 5 * 1024 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024
 MAX_EXTRACTED_BYTES = 64 * 1024 * 1024
+MAX_PACKAGE_BYTES = 32 * 1024 * 1024
 PRIVATE_SUFFIXES = {".pem", ".key", ".p12", ".pfx", ".crt", ".cer", ".der", ".jks", ".keystore", ".mobileprovision"}
 LOCAL_NAMES = {"key.properties", "local.properties", "credentials.json", "secrets.json", "config.local.json", "settings.local.json", "plugin-config.json", "plugin_config.json"}
 
 
 def package_bytes(source: Path) -> tuple[str, bytes]:
-    manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+    manifest_path = source / "manifest.json"
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ValueError("manifest.json exceeds the size limit")
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     settings = manifest.get("settings", [])
     if not isinstance(settings, list):
         raise ValueError("Settings must be a list")
@@ -48,7 +57,8 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
                     or not {"library:private", "library:private-control"}.issubset(capabilities)):
                 raise ValueError("Invalid private setting binding")
             bindings.add(binding)
-    files = []
+    file_map = {}
+    total = 0
     for path in sorted(source.rglob("*")):
         if path.is_symlink():
             raise ValueError("Package files cannot be symbolic links")
@@ -57,13 +67,14 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
             if (any(part.startswith(".") for part in relative.parts) or path.suffix.lower() in PRIVATE_SUFFIXES
                     or path.name.lower() in LOCAL_NAMES):
                 raise ValueError("Private or local files cannot be packaged")
-            files.append((relative.as_posix(), path.read_bytes()))
-    for name, data in files:
-        if len(data) > MAX_FILE_BYTES:
-            raise ValueError("Package file exceeds the per-file limit")
-    if sum(len(data) for _, data in files) > MAX_EXTRACTED_BYTES:
-        raise ValueError("Extracted package exceeds the size limit")
-    file_map = dict(files)
+            size = path.stat().st_size
+            if size > MAX_FILE_BYTES:
+                raise ValueError(f"{relative} exceeds the per-file limit")
+            total += size
+            if total > MAX_EXTRACTED_BYTES:
+                raise ValueError("Extracted package exceeds the size limit")
+            file_map[relative.as_posix()] = path.read_bytes()
+    vocabularies = set()
     book_action_ids = set()
     contribution_ids = set()
     article_actions = 0
@@ -140,12 +151,11 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
             tokenizers = action.get("tokenizers")
             if not isinstance(tokenizers, list) or not (1 <= len(tokenizers) <= 16):
                 raise ValueError("Tokenizer contribution needs 1..16 definitions")
-            for index, entry in enumerate(tokenizers):
+            for entry in tokenizers:
                 if not isinstance(entry, dict):
                     raise ValueError("Invalid tokenizer definition")
                 models = entry.get("models")
                 if (not isinstance(models, list) or not (1 <= len(models) <= 32)
-
                         or any(not isinstance(model, str) or not model.strip() or len(model) > 128 for model in models)):
                     raise ValueError("Invalid tokenizer model patterns")
                 vocab = entry.get("vocab")
@@ -153,13 +163,14 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
                     raise ValueError("Invalid tokenizer vocab path")
                 normalized = vocab.strip().replace("\\", "/")
                 if (normalized.startswith("/") or normalized in (".", "..")
-
                         or normalized.startswith("../") or "/../" in normalized
-
                         or re.match(r"^[A-Za-z]:", normalized)):
                     raise ValueError("Tokenizer vocab must stay inside the package")
+                if Path(normalized).suffix != ".tiktoken":
+                    raise ValueError("Tokenizer vocabulary must be a .tiktoken file")
                 if normalized not in file_map:
                     raise ValueError("Missing tokenizer vocabulary")
+                vocabularies.add(normalized)
                 encoding = entry.get("encoding", "tiktoken")
                 if not isinstance(encoding, str) or len(encoding) > 32:
                     raise ValueError("Invalid tokenizer encoding")
@@ -171,15 +182,25 @@ def package_bytes(source: Path) -> tuple[str, bytes]:
                     raise ValueError("Invalid tokenizer name")
     if "LICENSE" not in file_map:
         # Preserve a package's original license bytes when it supplies one.
-        files.append(("LICENSE", (ROOT / "LICENSE").read_bytes()))
+        file_map["LICENSE"] = (ROOT / "LICENSE").read_bytes()
+    for name, data in file_map.items():
+        limit = MAX_FILE_BYTES if name in vocabularies else STANDARD_FILE_BYTES
+        if len(data) > limit:
+            raise ValueError(f"{name} exceeds the per-file limit")
+    extracted_limit = MAX_EXTRACTED_BYTES if vocabularies else STANDARD_EXTRACTED_BYTES
+    if sum(map(len, file_map.values())) > extracted_limit:
+        raise ValueError("Extracted package exceeds the size limit")
     output = io.BytesIO()
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-        for name, data in sorted(files):
+        for name, data in sorted(file_map.items()):
             info = zipfile.ZipInfo(name, (2020, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             info.compress_type = zipfile.ZIP_DEFLATED
             archive.writestr(info, data, compresslevel=9)
+    package_limit = MAX_PACKAGE_BYTES if vocabularies else STANDARD_PACKAGE_BYTES
+    if output.tell() > package_limit:
+        raise ValueError("Compressed package exceeds the size limit")
     return f"{manifest['id']}-{manifest['version']}.moduplugin", output.getvalue()
 
 

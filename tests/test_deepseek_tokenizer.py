@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,6 +60,58 @@ class DeepSeekTokenizerTest(unittest.TestCase):
                 path.write_text(json.dumps(manifest), encoding="utf-8")
                 with self.assertRaises(ValueError):
                     PACK.package_bytes(source)
+
+    def test_existing_file_with_wrong_extension_is_rejected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = shutil.copytree(SOURCE, Path(directory) / "tokenizer")
+            path = source / "manifest.json"
+            manifest = json.loads(path.read_text(encoding="utf-8"))
+            manifest["contributes"][0]["tokenizers"][0]["vocab"] = "README.md"
+            path.write_text(json.dumps(manifest), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, r"\.tiktoken"):
+                PACK.package_bytes(source)
+
+    def test_only_declared_vocabularies_get_the_larger_file_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = shutil.copytree(SOURCE, Path(directory) / "tokenizer")
+            for name in ("extra.bin", "undeclared.tiktoken"):
+                with self.subTest(name=name):
+                    extra = source / name
+                    extra.write_bytes(bytes(1024 * 1024))
+                    PACK.package_bytes(source)
+                    with extra.open("ab") as stream:
+                        stream.write(b"x")
+                    with self.assertRaisesRegex(ValueError, "per-file"):
+                        PACK.package_bytes(source)
+                    extra.unlink()
+            vocab = source / "assets/deepseek-v4.1.tiktoken"
+            with vocab.open("wb") as stream:
+                stream.truncate(16 * 1024 * 1024 + 1)
+            with self.assertRaisesRegex(ValueError, "per-file"):
+                PACK.package_bytes(source)
+
+    def test_manifest_has_its_own_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = shutil.copytree(SOURCE, Path(directory) / "tokenizer")
+            path = source / "manifest.json"
+            path.write_bytes(path.read_bytes().ljust(64 * 1024 + 1))
+            with self.assertRaisesRegex(ValueError, "manifest.json"):
+                PACK.package_bytes(source)
+
+    def test_size_limits_include_fallback_license_and_zip_directory(self):
+        for source, prefix in [(ROOT / "packages/text-tools", "STANDARD"), (SOURCE, "MAX")]:
+            with self.subTest(package=source.name):
+                data = PACK.package_bytes(source)[1]
+                with zipfile.ZipFile(io.BytesIO(data)) as archive:
+                    extracted = sum(item.file_size for item in archive.infolist())
+                    self.assertIn("LICENSE", archive.namelist())
+                for suffix, size in [("EXTRACTED_BYTES", extracted), ("PACKAGE_BYTES", len(data))]:
+                    constant = f"{prefix}_{suffix}"
+                    with patch.object(PACK, constant, size):
+                        self.assertEqual(PACK.package_bytes(source)[1], data)
+                    with patch.object(PACK, constant, size - 1):
+                        with self.assertRaisesRegex(ValueError, "size limit"):
+                            PACK.package_bytes(source)
 
 
 if __name__ == "__main__":
